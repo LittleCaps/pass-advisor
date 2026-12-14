@@ -8,7 +8,7 @@ Given a frozen snapshot of both teams' **static positions**, the app estimates, 
 2. **Advantage gain ΔV (reward − risk)** — how worthwhile is it once the pass succeeds?
 3. **Expected value EV = P × max(0, ΔV)** — the combined recommendation.
 
-Research question it illustrates: *with both formations frozen at one instant, where is the best place to pass the ball?*
+**Best Receiver** starts with the question “Who should receive?” Switch to **[Best Location](https://littlecaps.github.io/pass-advisor/?target=location)** to search for space across the whole pitch. Both use the same team-level heatmap.
 
 ![Expected value surface](figures/app_ev.png)
 
@@ -45,7 +45,16 @@ Click or tap a red player to set the passer (yellow ring). Dragging moves a play
 
 ### The recommended target (white ★)
 
-The app evaluates the selected surface on an 84×54 grid; the white ★ marks the maximum and a yellow arrow points to it from the passer. Switching between the three surfaces (P / ΔV / EV) moves the ★.
+- **Best Receiver** (default) aims at each teammate’s current position, excluding the passer, coincident positions and any receiver ruled offside. The white ★ and ring identify the selected player. The yellow arrow points to them. The table highlights the height used for each player. Choose Auto for the largest of Ground, Low and High, or fix the height for all candidates. Raw physics uses the unadjusted individual control probability.
+- **P** ranks teammates by estimated first control. **ΔV** ranks by advantage alone, independent of height. **EV** uses the individual estimate times positive advantage. If no player qualifies or no EV is positive on the EV surface, no star is drawn. Ties use roster order.
+- **Best Location** searches an 84×54 grid, allowing open space. Choose a fixed height or Raw physics. Each mode remembers its own height selection during the session.
+- The heatmap and cursor always show **team-level location values**. In Auto, they use the winning receiver’s height (Ground if there is no winner). The receiver table gives **individual estimates**. The distance layers and Literature only mode omit recommendations.
+
+### How the receiver estimate works
+
+At each time step all other players compete for control. Let `p` be the raw team probability on a route and `q_j` the part credited to the intended teammate j. Another teammate getting there first contributes to p but contributes zero to q_j. For each height h, the receiver estimate is `P_j(h) = calibrate(p, h) × q_j / p` when p is positive and zero otherwise. This preserves the team total across potential first controllers on that same route. Each table row has a different route.
+
+This is an experimental allocation. The World Cup results below evaluate **team completion only**. The identity of the receiver has not been calibrated. All heights use one ground trajectory and the same conditional share. Auto compares model estimates for three recorded height categories, without simulating a lifted ball clearing a defender.
 
 ### Offside rule
 
@@ -55,7 +64,7 @@ The app evaluates the selected surface on an 84×54 grid; the white ★ marks th
 
 ### Readouts and parameters
 
-- Choose **Pass height** (Ground by default, Low or High) for the probability calibration. Choose **Raw physics** to disable calibration. The readout shows the original and selected estimates together.
+- Choose **Pass height** (Auto by default in Best Receiver, Ground by default in Best Location) for the probability calibration. Choose **Raw physics** to disable calibration. The readout shows the original and selected estimates together.
 - Hover anywhere to see P / reward / risk / ΔV / EV at that point in real time (Readout panel; reward/risk breakdown is behind a click-to-expand).
 - Three sliders under the collapsible "Model parameters" panel: w (risk weight — higher is more conservative), initial ball speed, reward softness.
 - Detailed explanations are hidden behind small "?" expanders in each panel — click to reveal.
@@ -87,7 +96,7 @@ Coordinates: 105 × 68 m pitch; red attacks to the right (increasing x), toward 
 - **Pass success** uses a ground-pass adaptation of [Spearman et al. (2017)](https://www.researchgate.net/publication/315166647_Physics-Based_Modeling_of_Pass_Probabilities_in_Soccer), equations 1–6. A ball with initial speed 16 m/s follows quadratic drag (k = ρ Cᴅ A / 2m) and stops at the requested point. Each player starts at rest, accelerates at 4 m/s² and tops out at 7 m/s. These motion settings and the stop are simulator assumptions.
   - At each 0.04 s midpoint, each non-passer has control rate 4.30/s times logistic(π(t − arrival time)/(√3 × 0.45 s)). The paper supplies the rate and time uncertainty. Sum competing rates H and allocate free probability × (1 − exp(−H dt)) in proportion to each rate. Stop when free probability falls below 1e−7 or after 25 s.
   - Raw probability p counts any other teammate gaining control, including along the path. A zero-length pass returns zero. The simulator has no player velocity inputs, aerial trajectory or kicking error.
-  - The project converts p to a completion estimate P using a logistic calibration fitted separately by height (below). For a given height this preserves the P-only recommendation because the mapping is strictly increasing. EV rankings can change.
+  - The project converts p to a completion estimate P using a logistic calibration fitted separately by height (below). For Best Location this preserves the P-only recommendation because the mapping is strictly increasing. Receiver rankings can change because each player has a different share of control. EV rankings can change.
 - **Reward** = static control score (nearest teammate excluding the passer vs. nearest opponent, logistic distance difference with default scale 3 m) × proximity to goal (exp(−distance-to-goal/20), weighted toward the central channel)
 - **Risk** = Gaussian density of defenders around the target × (higher further upfield)
 - **Advantage ΔV** = reward − w × risk (w = 0.85 by default)
@@ -159,7 +168,7 @@ To reproduce, run `node scripts/calibrate.mjs /path/to/open-data/data` with the 
 
 ## Next steps (smallest investment first)
 
-1. **"Pass to whom" mode**: evaluate only at the 11 teammates instead of every pitch location — closer to real decision-making and to SoccerMap's original setting.
+1. **Receiver validation**: evaluate with intended receiver labels and observed first controls for each pass height.
 2. **Player velocities**: positions are currently static. Adding velocity vectors and using "expected position one second ahead" in the success model (the core of pitch control) gets much closer to the real game.
 3. **Validate prospectively**: test on a separate competition using intended targets identified before the outcome, including aerial trajectories.
 4. **Python backend**: only needed to plug in trained deep models (SoccerMap / U-Net EPV) — then consider Streamlit / Dash.
