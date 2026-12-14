@@ -6,7 +6,7 @@ Given a frozen snapshot of both teams' **static positions**, the app estimates, 
 
 1. **Pass success probability P** — can the ball get there?
 2. **Advantage gain ΔV (reward − risk)** — how worthwhile is it once the pass succeeds?
-3. **Expected value EV = P × ΔV** — the combined recommendation.
+3. **Expected value EV = P × max(0, ΔV)** — the combined recommendation.
 
 Research question it illustrates: *with both formations frozen at one instant, where is the best place to pass the ball?*
 
@@ -56,7 +56,7 @@ The app evaluates the selected surface on an 84×54 grid; the white ★ marks th
 ### Readouts and parameters
 
 - Hover anywhere to see P / reward / risk / ΔV / EV at that point in real time (Readout panel; reward/risk breakdown is behind a click-to-expand).
-- Three sliders under the collapsible "Model parameters" panel: λ (risk weight — higher is more conservative), interception sensitivity, control softness.
+- Three sliders under the collapsible "Model parameters" panel: w (risk weight — higher is more conservative), initial ball speed, reward softness.
 - Detailed explanations are hidden behind small "?" expanders in each panel — click to reveal.
 
 ---
@@ -82,17 +82,16 @@ pass_advisor/
 
 Coordinates: 105 × 68 m pitch; red attacks to the right (increasing x), toward the goal at (105, 34).
 
-- **Pass success** = control probability × lane openness × distance decay
-  - Control: sigmoid of the difference between the nearest teammate's and nearest defender's distance to the target (a soft Voronoi)
-  - Lane openness: sigmoid of the minimum perpendicular distance from any defender to the passer→target segment
-  - Distance decay: exp(−distance/26)
-- **Reward** = control probability × proximity to goal (exp(−distance-to-goal/20), weighted toward the central channel)
+- **Pass success** uses a ground-pass adaptation of [Spearman et al. (2017)](https://www.researchgate.net/publication/315166647_Physics-Based_Modeling_of_Pass_Probabilities_in_Soccer), equations 1–6. A ball with initial speed 16 m/s follows quadratic drag (k = ρ Cᴅ A / 2m) and stops at the requested point. Each player starts at rest, accelerates at 4 m/s² and tops out at 7 m/s. These motion settings and the stop are simulator assumptions.
+  - At each 0.04 s midpoint, each non-passer has control rate 4.30/s times logistic(π(t − arrival time)/(√3 × 0.45 s)). The paper supplies the rate and time uncertainty. Sum competing rates H and allocate free probability × (1 − exp(−H dt)) in proportion to each rate. Stop when free probability falls below 1e−7 or after 25 s.
+  - P counts any other teammate gaining control, including along the path. A zero-length pass returns zero. No fitted accuracy, aerial motion, player velocity or kicking error is assumed. The old exp(−length/26) multiplier is removed. P remains an uncalibrated estimate.
+- **Reward** = static control score (nearest teammate excluding the passer vs. nearest opponent, logistic distance difference with default scale 3 m) × proximity to goal (exp(−distance-to-goal/20), weighted toward the central channel)
 - **Risk** = Gaussian density of defenders around the target × (higher further upfield)
-- **Advantage ΔV** = reward − λ × risk (λ = 0.85 by default)
+- **Advantage ΔV** = reward − w × risk (w = 0.85 by default)
 - **Expected value EV** = P × max(0, ΔV)
 - **Offside constraint** (optional, on by default): offside line = max(second-last defender x, ball x, halfway line); targets beyond it get P = EV = 0 and are excluded from the recommendation
 
-> ⚠️ **Model status**: the formulas are a **hand-tuned analytic approximation for teaching purposes** — the framework follows the literature below, but the coefficients are **not fitted to real tracking data**. Good for illustrating the ideas, trying out formations, and interactive prototyping; serious analysis requires calibration on real data (see "Next steps").
+> ⚠️ **Model status**: the formulas are a **hand-tuned analytic approximation for teaching purposes** — the framework follows the literature below, but the adapted model has **not been calibrated on independent matches**. Good for illustrating the ideas, trying out formations, and interactive prototyping; serious analysis requires calibration on real data (see "Next steps").
 
 ---
 
@@ -101,9 +100,9 @@ Coordinates: 105 × 68 m pitch; red attacks to the right (increasing x), toward 
 | # | Paper | Key contribution | Used here for |
 |---|-------|------------------|---------------|
 | ① | **SoccerMap** (Fernández & Bornn 2020) | Predicts a pass-success-probability surface for every pitch location; searches a 5×5 grid around expected teammate runs for the optimal pass | Success surface + grid search for the optimum |
-| ② | **U-Net EPV / OJN-Pass-EPV benchmark** (Overmeer, Janssen & Nuijten 2025) | Splits each pass target's value into reward vs risk; 15-second evaluation window; adds ball-height features; first EPV benchmark | Advantage ΔV = reward − λ×risk |
+| ② | **U-Net EPV / OJN-Pass-EPV benchmark** (Overmeer, Janssen & Nuijten 2025) | Splits each pass target's value into reward vs risk; 15-second evaluation window; adds ball-height features; first EPV benchmark | Advantage ΔV = reward − w×risk |
 | ③ | **OBPV** (Ogawa, Umemoto & Fujii 2025) | Extends OBSO (accurate mainly near goal) to pitch-wide space value, especially for transitions | Pitch-wide (not only box) evaluation |
-| ④ | **Physics-Based Pass Probabilities** (Spearman et al. 2017) | Physics-based motion model of pass completion; the "control + lane interception" structure of our success formula descends from it | Structure of the success formula |
+| ④ | **Physics-Based Pass Probabilities** (Spearman et al. 2017) | Physics-based motion model of pass completion; competing time-dependent control rates | Equations 1–6 with static inputs |
 | ⑤ | **OBSO / Beyond Expected Goals** (Spearman 2018) | Off-Ball Scoring Opportunity: the classic pitch-control × space-value framework | Soft-Voronoi control probability |
 
 ### Citations

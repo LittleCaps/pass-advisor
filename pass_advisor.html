@@ -65,7 +65,7 @@
   <div class="right">
     <div class="panel">
       <button id="scope" aria-pressed="false">Literature only</button>
-      <small class="note custom-only">All layers · P, ΔV and EV use custom formulas. Scores are not calibrated probabilities.</small>
+      <small class="note custom-only">P · <a style="color:var(--accent)" href="https://www.researchgate.net/publication/315166647_Physics-Based_Modeling_of_Pass_Probabilities_in_Soccer" target="_blank" rel="noopener">Spearman et al. (2017)</a> adapted for static positions. ΔV and EV are custom. Estimates are uncalibrated.</small>
       <small class="note paper-only"><a href="https://arxiv.org/pdf/2010.10202#page=7" target="_blank" rel="noopener">SoccerMap §3.3</a> · Published input features, computed from this scene. No model predictions.</small>
     </div>
     <div class="panel">
@@ -134,16 +134,16 @@
       <details class="help"><summary>Reward / risk breakdown</summary>
         <div class="stat"><span>Reward</span><b id="v_rew">—</b></div>
         <div class="stat"><span>Risk</span><b id="v_risk">—</b></div>
-        <small class="note">Hover anywhere on the pitch to read values at the cursor. ΔV = reward − λ×risk.</small>
+        <small class="note">Hover anywhere on the pitch to read values at the cursor. ΔV = reward − w×risk.</small>
       </details>
     </div>
 
     </div><details class="panel custom-only">
       <summary>Model parameters</summary>
-      <div class="row"><label>Risk weight λ</label><input type="range" id="lam" min="0" max="1.5" step="0.05" value="0.85"><span id="lamv" class="pill">0.85</span></div>
-      <div class="row"><label>Interception sens.</label><input type="range" id="sig" min="0.8" max="4" step="0.1" value="1.6"><span id="sigv" class="pill">1.6</span></div>
-      <div class="row"><label>Control softness</label><input type="range" id="ctl" min="1" max="6" step="0.2" value="3.0"><span id="ctlv" class="pill">3.0</span></div>
-      <small class="note">Higher λ = more conservative (turnover risk weighs more); higher interception sensitivity = a defender near the passing lane blocks it more easily.</small>
+      <div class="row"><label>Risk weight w</label><input type="range" id="lam" min="0" max="1.5" step="0.05" value="0.85"><span id="lamv" class="pill">0.85</span></div>
+      <div class="row"><label>Initial speed (m/s)</label><input type="range" id="speed" min="6" max="30" step="1" value="16"><span id="speedv" class="pill">16</span></div>
+      <div class="row"><label>Reward softness</label><input type="range" id="ctl" min="1" max="6" step="0.2" value="3.0"><span id="ctlv" class="pill">3.0</span></div>
+      <small class="note">Speed applies to ground passes. Players start at rest (4 m/s², maximum 7 m/s). Risk weight and reward softness affect ΔV and EV only.</small>
     </details>
   </div>
 </div>
@@ -186,7 +186,7 @@ let sel = null;               // {type:'red'|'blue', idx} selected player
 // ---------- model ----------
 let MODE='succ';
 let OFFSIDE=true;
-const P = {lam:0.85, sig:1.6, ctl:3.0};
+const P = {lam:0.85, speed:16, ctl:3.0};
 
 // offside line for red (attacking right): second-last blue defender,
 // but never behind the ball or the halfway line
@@ -200,22 +200,49 @@ function isOffside(t,ox){
 
 function minDist(pt, arr, skip=-1){let m=1e9;for(let i=0;i<arr.length;i++){if(i===skip)continue;const p=arr[i];const dx=p[0]-pt[0],dy=p[1]-pt[1];m=Math.min(m,Math.hypot(dx,dy));}return m;}
 
-// pass success at target t (from ball): control * lane openness * distance decay
-function passSuccess(t){
-  const ad=minDist(t,S.red,S.ballOwner), dd=minDist(t,S.blue);
-  const control=1/(1+Math.exp((ad-dd)/P.ctl));
-  // lane openness: min perpendicular distance of a defender to segment ball->t
-  const vx=t[0]-S.red[S.ballOwner][0], vy=t[1]-S.red[S.ballOwner][1], vv=vx*vx+vy*vy+1e-9;
-  let block=1e9;
-  for(const d of S.blue){
-    const wx=d[0]-S.red[S.ballOwner][0], wy=d[1]-S.red[S.ballOwner][1];
-    let tt=(vx*wx+vy*wy)/vv; tt=Math.max(0,Math.min(1,tt));
-    const px=S.red[S.ballOwner][0]+tt*vx, py=S.red[S.ballOwner][1]+tt*vy;
-    block=Math.min(block,Math.hypot(px-d[0],py-d[1]));
+// Spearman et al. (2017), equations 1-6. Static, ground-pass adaptation.
+// The risk weight P.lam is unrelated to the paper's control rate.
+const physics = Object.freeze({
+  drag:1.22*0.25*0.038/(2*0.42), sigma:0.45, controlRate:4.30,
+  acceleration:4, maxSpeed:7, step:0.04
+});
+const slope=Math.PI/(Math.sqrt(3)*physics.sigma);
+function arrivalWeight(team,skip,x,y,time){
+  const {acceleration:a,maxSpeed:v}=physics;
+  const switchDist=v*v/(2*a);
+  // Ignore logistic tails more than 5 s before a player can arrive (<2e-9).
+  const cutoff=v*(time+5-v/(2*a));
+  let sum=0;
+  for(let i=0;i<team.length;i++){
+    if(i===skip) continue;
+    const dx=x-team[i][0],dy=y-team[i][1],r2=dx*dx+dy*dy;
+    if(r2>cutoff*cutoff) continue;
+    const r=Math.sqrt(r2);
+    const eta=r<=switchDist?Math.sqrt(2*r/a):r/v+v/(2*a);
+    sum+=1/(1+Math.exp(slope*(eta-time)));
   }
-  const openness=1/(1+Math.exp((4-block)/P.sig));
-  const dist=Math.hypot(vx,vy), distf=Math.exp(-dist/26);
-  return control*openness*distf;
+  return sum;
+}
+function passSuccess(t,step=physics.step){
+  const start=S.red[S.ballOwner],dx=t[0]-start[0],dy=t[1]-start[1];
+  const length=Math.hypot(dx,dy);
+  if(length<1e-8 || S.red.length<2) return 0;
+  const {drag:k,controlRate}=physics;
+  const flight=Math.expm1(k*length)/(k*P.speed);
+  let free=1,received=0;
+  // Midpoint integration of competing hazards. Hold the ball at the
+  // target after arrival. 25 s also covers a full pitch from rest.
+  for(let time=step/2;time<25 && free>1e-7;time+=step){
+    const u=time>=flight?1:Math.log1p(k*P.speed*time)/(k*length);
+    const x=start[0]+u*dx,y=start[1]+u*dy;
+    const attack=arrivalWeight(S.red,S.ballOwner,x,y,time);
+    const total=attack+arrivalWeight(S.blue,-1,x,y,time);
+    if(!total) continue;
+    const taken=free*(-Math.expm1(-controlRate*total*step));
+    received+=taken*(attack/total);
+    free-=taken;
+  }
+  return Math.min(1,received);
 }
 function reward(t){
   const dg=Math.hypot(t[0]-GOAL[0],t[1]-GOAL[1]);
@@ -270,7 +297,7 @@ function computeGrid(){
     // offside targets are illegal: excluded from scaling and from the recommendation
     if(!off){
       if(v<mn)mn=v; if(v>mx)mx=v;
-      if(!distanceMode() && v>bestVal){bestVal=v;bestPt=[x,y];}
+      if(!distanceMode() && v>bestVal && (MODE!=='ev'||v>0)){bestVal=v;bestPt=[x,y];}
     }
   }
   return {cells,mn,mx,ox};
@@ -423,8 +450,8 @@ cv.addEventListener('touchstart',down,{passive:false});
 cv.addEventListener('touchmove',move,{passive:false});
 window.addEventListener('touchend',up);
 // ---------- controls ----------
-const notes={succ:'Bright = easier to complete. Combines control probability at the target, whether the passing lane is blocked by defenders, and pass distance.',
- adv:'Red = net advantage gain is positive if the pass succeeds; blue = negative. Advantage = reward (close to goal and controllable) − λ×risk (defensive pressure at the target). A high-success point can still have negative advantage if it is too risky.',
+const notes={succ:'Bright = easier to complete. Accounts for all visible players racing for control along a ground pass. The passer is excluded. A teammate may receive before the target. The ball stops at the target if still free.',
+ adv:'Red = net advantage gain is positive if the pass succeeds; blue = negative. Advantage = reward (close to goal and controllable) − w×risk (defensive pressure at the target). A high-success point can still have negative advantage if it is too risky.',
  ev:'Bright = both completable and clearly advantageous after completion. EV = P × max(0, ΔV) — the overall recommendation of genuinely worthwhile passes.'};
 function setMode(m){
   MODE=m;
@@ -451,7 +478,7 @@ document.getElementById('m_succ').onclick=()=>setMode('succ');
 document.getElementById('m_adv').onclick=()=>setMode('adv');
 document.getElementById('m_ev').onclick=()=>setMode('ev');
 const bind=(id,key)=>{const el=document.getElementById(id);el.oninput=()=>{P[key]=+el.value;document.getElementById(id+'v').textContent=(+el.value).toFixed(2);draw();};};
-bind('lam','lam');bind('sig','sig');bind('ctl','ctl');
+bind('lam','lam');bind('speed','speed');bind('ctl','ctl');
 document.getElementById('offside').onchange=function(){OFFSIDE=this.checked;draw();};
 document.getElementById('reset').onclick=()=>{S=initTeams();clearSelection();
   document.getElementById('fRed').value='';document.getElementById('fBlue').value='';draw();};
