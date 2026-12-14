@@ -54,7 +54,7 @@
 <body>
 <header>
   <h1>Pass Advisor · Pass Decision Simulator</h1>
-  <p>Where should the pass go? Drag players / the ball — every surface updates live. Teaching-purpose analytic model.</p>
+  <p>Where should the pass go? Click a red player to pass from their position. Drag players to move them. Teaching-purpose analytic model.</p>
 </header>
 
 <div class="wrap">
@@ -113,16 +113,15 @@
         </select>
       </div>
       <div class="row">
-        <button id="setBall">Passer = nearest red</button>
+        <span id="owner" class="pill"></span>
         <button id="reset">Reset</button>
       </div>
       <div class="row">
         <span class="pill" id="selinfo">no player selected</span>
         <input type="number" id="numIn" min="1" max="99" disabled title="jersey number">
-        <button id="mkOwner" disabled>Set as passer</button>
       </div>
       <details class="help"><summary>How to interact</summary>
-        <small class="note">Drag any dot to move a player (touch works on mobile). Click a player to select it (yellow ring) and edit its jersey number. <b>Double-click a red player</b> to make them the passer, or drag the <span class="kbd">ball (yellow circle)</span> onto a red player. Formation presets re-arrange one team only; red attacks to the right, blue is mirrored automatically.</small>
+        <small class="note">Click or tap red to choose the passer (yellow ring). Blue selection keeps the passer. Drag players to reposition them. Hover to inspect a target without changing the star.</small>
       </details>
     </div>
 
@@ -182,7 +181,6 @@ function initTeams(){
  };
 }
 let S = initTeams();
-let ball = S.red[S.ballOwner].slice();
 let sel = null;               // {type:'red'|'blue', idx} selected player
 
 // ---------- model ----------
@@ -194,25 +192,25 @@ const P = {lam:0.85, sig:1.6, ctl:3.0};
 // but never behind the ball or the halfway line
 function offsideX(){
   const xs=S.blue.map(p=>p[0]).sort((a,b)=>b-a);
-  return Math.max(L/2, xs[1], ball[0]);
+  return Math.max(L/2, xs[1], S.red[S.ballOwner][0]);
 }
 function isOffside(t,ox){
   return OFFSIDE && t[0] > (ox===undefined?offsideX():ox)+0.01;
 }
 
-function minDist(pt, arr){let m=1e9;for(const p of arr){const dx=p[0]-pt[0],dy=p[1]-pt[1];m=Math.min(m,Math.hypot(dx,dy));}return m;}
+function minDist(pt, arr, skip=-1){let m=1e9;for(let i=0;i<arr.length;i++){if(i===skip)continue;const p=arr[i];const dx=p[0]-pt[0],dy=p[1]-pt[1];m=Math.min(m,Math.hypot(dx,dy));}return m;}
 
 // pass success at target t (from ball): control * lane openness * distance decay
 function passSuccess(t){
-  const ad=minDist(t,S.red), dd=minDist(t,S.blue);
+  const ad=minDist(t,S.red,S.ballOwner), dd=minDist(t,S.blue);
   const control=1/(1+Math.exp((ad-dd)/P.ctl));
   // lane openness: min perpendicular distance of a defender to segment ball->t
-  const vx=t[0]-ball[0], vy=t[1]-ball[1], vv=vx*vx+vy*vy+1e-9;
+  const vx=t[0]-S.red[S.ballOwner][0], vy=t[1]-S.red[S.ballOwner][1], vv=vx*vx+vy*vy+1e-9;
   let block=1e9;
   for(const d of S.blue){
-    const wx=d[0]-ball[0], wy=d[1]-ball[1];
+    const wx=d[0]-S.red[S.ballOwner][0], wy=d[1]-S.red[S.ballOwner][1];
     let tt=(vx*wx+vy*wy)/vv; tt=Math.max(0,Math.min(1,tt));
-    const px=ball[0]+tt*vx, py=ball[1]+tt*vy;
+    const px=S.red[S.ballOwner][0]+tt*vx, py=S.red[S.ballOwner][1]+tt*vy;
     block=Math.min(block,Math.hypot(px-d[0],py-d[1]));
   }
   const openness=1/(1+Math.exp((4-block)/P.sig));
@@ -221,7 +219,7 @@ function passSuccess(t){
 }
 function reward(t){
   const dg=Math.hypot(t[0]-GOAL[0],t[1]-GOAL[1]);
-  const ad=minDist(t,S.red), dd=minDist(t,S.blue);
+  const ad=minDist(t,S.red,S.ballOwner), dd=minDist(t,S.blue);
   const control=1/(1+Math.exp((ad-dd)/P.ctl));
   const zone=Math.exp(-dg/20)*(0.4+0.6*Math.exp(-Math.pow((t[1]-34)/17,2)));
   return control*zone;
@@ -237,7 +235,7 @@ const distanceMode=()=>MODE==='ball'||MODE==='goal';
 const distanceTo=(t,p)=>Math.hypot(t[0]-p[0],t[1]-p[1]);
 let cursor=null;
 function surfAt(t){
-  if(distanceMode()) return distanceTo(t,MODE==='ball'?ball:GOAL);
+  if(distanceMode()) return distanceTo(t,MODE==='ball'?S.red[S.ballOwner]:GOAL);
   if(MODE==='succ') return passSuccess(t);
   if(MODE==='adv')  return advantage(t);
   return expval(t);
@@ -317,22 +315,20 @@ function draw(){
   // best point + arrow
   if(bestPt){
     ctx.strokeStyle='#ffe600';ctx.lineWidth=3;
-    ctx.beginPath();ctx.moveTo(sx(ball[0]),sy(ball[1]));ctx.lineTo(sx(bestPt[0]),sy(bestPt[1]));ctx.stroke();
+    ctx.beginPath();ctx.moveTo(sx(S.red[S.ballOwner][0]),sy(S.red[S.ballOwner][1]));ctx.lineTo(sx(bestPt[0]),sy(bestPt[1]));ctx.stroke();
     // arrowhead
-    const a=Math.atan2(sy(bestPt[1])-sy(ball[1]),sx(bestPt[0])-sx(ball[0]));
+    const a=Math.atan2(sy(bestPt[1])-sy(S.red[S.ballOwner][1]),sx(bestPt[0])-sx(S.red[S.ballOwner][0]));
     ctx.beginPath();ctx.moveTo(sx(bestPt[0]),sy(bestPt[1]));
     ctx.lineTo(sx(bestPt[0])-12*Math.cos(a-0.4),sy(bestPt[1])-12*Math.sin(a-0.4));
     ctx.lineTo(sx(bestPt[0])-12*Math.cos(a+0.4),sy(bestPt[1])-12*Math.sin(a+0.4));
     ctx.closePath();ctx.fillStyle='#ffe600';ctx.fill();
-    star(sx(bestPt[0]),sy(bestPt[1]),11,'#ffffff','#000');
+    const nearby=Math.min(minDist(bestPt,S.red),minDist(bestPt,S.blue))<2.2;
+    star(sx(bestPt[0]),sy(bestPt[1]),nearby?22:11,'#ffffff','#000');
   }
   // players (with jersey numbers)
   for(let k=0;k<S.blue.length;k++)dot(S.blue[k],'#1f4e9c',S.blueNum[k],sel&&sel.type==='blue'&&sel.idx===k);
-  for(let k=0;k<S.red.length;k++)dot(S.red[k],'#d62728',S.redNum[k],sel&&sel.type==='red'&&sel.idx===k);
-  // ball
-  const bp=[sx(ball[0]),sy(ball[1])];
-  ctx.beginPath();ctx.arc(bp[0],bp[1],7,0,7);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#000';ctx.lineWidth=1.5;ctx.stroke();
-  ctx.beginPath();ctx.arc(bp[0],bp[1],13,0,7);ctx.strokeStyle='#ffe600';ctx.lineWidth=2.5;ctx.stroke();
+  for(let k=0;k<S.red.length;k++)dot(S.red[k],'#d62728',S.redNum[k],k===S.ballOwner);
+  document.getElementById('owner').textContent='Passer · Red #'+S.redNum[S.ballOwner];
   document.getElementById('low').textContent=distanceMode()?mn.toFixed(1)+' m':'low';
   document.getElementById('high').textContent=distanceMode()?mx.toFixed(1)+' m':'high';
   updateBest();
@@ -342,7 +338,7 @@ function dot(p,c,num,selected){
   const x=sx(p[0]),y=sy(p[1]);
   ctx.beginPath();ctx.arc(x,y,11,0,7);ctx.fillStyle=c;ctx.fill();
   ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
-  if(selected){ctx.beginPath();ctx.arc(x,y,15,0,7);ctx.strokeStyle='#ffe600';ctx.lineWidth=2.5;ctx.stroke();}
+  if(selected){ctx.beginPath();ctx.arc(x,y,15,0,7);ctx.strokeStyle=c==='#d62728'?'#ffe600':'#70e0ff';ctx.lineWidth=2.5;ctx.stroke();}
   ctx.fillStyle='#fff';ctx.font='bold 11px sans-serif';
   ctx.textAlign='center';ctx.textBaseline='middle';
   ctx.fillText(num,x,y);
@@ -363,7 +359,7 @@ function updateBest(){
 function readout(t){
   cursor=t;
   if(distanceMode()){
-    document.getElementById('d_ball').textContent=distanceTo(t,ball).toFixed(2)+' m';
+    document.getElementById('d_ball').textContent=distanceTo(t,S.red[S.ballOwner]).toFixed(2)+' m';
     document.getElementById('d_goal').textContent=distanceTo(t,GOAL).toFixed(2)+' m';
     if(document.body.classList.contains('published')) return;
   }
@@ -379,12 +375,12 @@ function readout(t){
 
 // ---------- selection ----------
 function selectPlayer(type,idx){
+  if(type==='red') S.ballOwner=idx;
   sel={type,idx};
   const num=(type==='red'?S.redNum:S.blueNum)[idx];
   document.getElementById('selinfo').textContent=`${type==='red'?'Red':'Blue'} #${num}`;
   const numIn=document.getElementById('numIn');
   numIn.disabled=false; numIn.value=num;
-  document.getElementById('mkOwner').disabled = (type!=='red');
   draw();
 }
 function clearSelection(){
@@ -392,17 +388,15 @@ function clearSelection(){
   document.getElementById('selinfo').textContent='no player selected';
   const numIn=document.getElementById('numIn');
   numIn.disabled=true; numIn.value='';
-  document.getElementById('mkOwner').disabled=true;
 }
 
 // ---------- interaction ----------
-let drag=null;        // {type:'red'|'blue'|'ball', idx}
+let drag=null;        // {type:'red'|'blue', idx}
 let downPt=null;      // pitch coords at mousedown, null when button up
 let moved=false;      // did pointer move beyond click threshold
 function nearest(mx,my){
   const t=[ix(mx),iy(my)]; let best=null,bd=2.2; // metres
   const check=(arr,type)=>arr.forEach((p,i)=>{const d=Math.hypot(p[0]-t[0],p[1]-t[1]);if(d<bd){bd=d;best={type,idx:i};}});
-  if(Math.hypot(ball[0]-t[0],ball[1]-t[1])<2.0) return {type:'ball'};
   check(S.red,'red');check(S.blue,'blue');
   return best;
 }
@@ -413,35 +407,21 @@ function move(e){
   const[mx,my]=pos(e);const t=[Math.max(0,Math.min(L,ix(mx))),Math.max(0,Math.min(W,iy(my)))];
   if(downPt&&Math.hypot(t[0]-downPt[0],t[1]-downPt[1])>0.8)moved=true;
   if(drag&&moved){
-    if(drag.type==='ball'){ball=t; }
-    else{ S[drag.type][drag.idx]=t; if(drag.type==='red'&&drag.idx===S.ballOwner)ball=t.slice(); }
+    S[drag.type][drag.idx]=t;
     draw(); e.preventDefault();
   }
   readout(t);
 }
 function up(){
-  if(downPt!==null){
-    if(!moved){
-      // plain click: select player
-      if(drag&&(drag.type==='red'||drag.type==='blue')) selectPlayer(drag.type,drag.idx);
-    }else if(drag&&drag.type==='ball'){
-      // if the ball was dragged and released within 2.5 m of a red player, make them the passer
-      let bd=1e9,bi=-1;S.red.forEach((p,i)=>{const d=Math.hypot(p[0]-ball[0],p[1]-ball[1]);if(d<bd){bd=d;bi=i;}});
-      if(bi>=0&&bd<=2.5){S.ballOwner=bi;ball=S.red[bi].slice();draw();}
-    }
-  }
+  if(drag&&!moved) selectPlayer(drag.type,drag.idx);
   drag=null;downPt=null;moved=false;
 }
+cv.addEventListener('touchcancel',()=>{drag=null;downPt=null;moved=false;});
 cv.addEventListener('mousedown',down);cv.addEventListener('mousemove',move);
 window.addEventListener('mouseup',up);
 cv.addEventListener('touchstart',down,{passive:false});
 cv.addEventListener('touchmove',move,{passive:false});
 window.addEventListener('touchend',up);
-cv.addEventListener('dblclick',e=>{
-  const[mx,my]=pos(e);const n=nearest(mx,my);
-  if(n&&n.type==='red'){S.ballOwner=n.idx;ball=S.red[n.idx].slice();selectPlayer('red',n.idx);}
-});
-
 // ---------- controls ----------
 const notes={succ:'Bright = easier to complete. Combines control probability at the target, whether the passing lane is blocked by defenders, and pass distance.',
  adv:'Red = net advantage gain is positive if the pass succeeds; blue = negative. Advantage = reward (close to goal and controllable) − λ×risk (defensive pressure at the target). A high-success point can still have negative advantage if it is too risky.',
@@ -473,14 +453,8 @@ document.getElementById('m_ev').onclick=()=>setMode('ev');
 const bind=(id,key)=>{const el=document.getElementById(id);el.oninput=()=>{P[key]=+el.value;document.getElementById(id+'v').textContent=(+el.value).toFixed(2);draw();};};
 bind('lam','lam');bind('sig','sig');bind('ctl','ctl');
 document.getElementById('offside').onchange=function(){OFFSIDE=this.checked;draw();};
-document.getElementById('reset').onclick=()=>{S=initTeams();ball=S.red[S.ballOwner].slice();clearSelection();
+document.getElementById('reset').onclick=()=>{S=initTeams();clearSelection();
   document.getElementById('fRed').value='';document.getElementById('fBlue').value='';draw();};
-document.getElementById('setBall').onclick=()=>{
-  // set ball owner = red player nearest to ball
-  let bd=1e9,bi=0;S.red.forEach((p,i)=>{const d=Math.hypot(p[0]-ball[0],p[1]-ball[1]);if(d<bd){bd=d;bi=i;}});
-  S.ballOwner=bi;ball=S.red[bi].slice();draw();
-};
-
 // jersey number editing
 document.getElementById('numIn').oninput=function(){
   if(!sel)return;
@@ -488,9 +462,6 @@ document.getElementById('numIn').oninput=function(){
   (sel.type==='red'?S.redNum:S.blueNum)[sel.idx]=v;
   document.getElementById('selinfo').textContent=`${sel.type==='red'?'Red':'Blue'} #${v}`;
   draw();
-};
-document.getElementById('mkOwner').onclick=()=>{
-  if(sel&&sel.type==='red'){S.ballOwner=sel.idx;ball=S.red[sel.idx].slice();draw();}
 };
 // formation presets
 for(const id of ['fRed','fBlue']){
@@ -502,7 +473,7 @@ for(const id of ['fRed','fBlue']){
 document.getElementById('fRed').onchange=function(){
   const F=FORMATIONS[this.value]; if(!F)return;
   S.red=F.map(p=>p.slice());
-  ball=S.red[S.ballOwner].slice();
+
   draw();
 };
 document.getElementById('fBlue').onchange=function(){

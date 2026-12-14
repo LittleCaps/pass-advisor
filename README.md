@@ -37,17 +37,11 @@ Open `pass_advisor.html` in any modern browser (or use the live demo above). **Z
 ### Jersey numbers
 
 - Each dot shows a jersey number; both teams default to 1–11.
-- **Click** a player to select it (yellow ring), then edit the number (1–99) in the "Teams" panel.
+- **Click** a player to select it, then edit the number (1–99) in the "Teams" panel.
 
-### Choosing the passer (yellow circle)
+### Choosing the passer
 
-Any of:
-
-1. **Double-click** a red player → they become the passer;
-2. Click to select a red player, then press "Set as passer";
-3. **Drag the ball** (yellow circle) to within 2.5 m of a red player and release.
-
-There is also a "Passer = nearest red" button.
+Click or tap a red player to set the passer (yellow ring). Dragging moves a player without changing the passer. The ball follows the passer, who is excluded from attacking control in both success and reward. Hovering only updates the readout.
 
 ### The recommended target (white ★)
 
