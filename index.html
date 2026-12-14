@@ -45,6 +45,10 @@
   details.panel>summary{font-size:14px;font-weight:600;cursor:pointer;user-select:none;list-style-position:outside;}
   details.panel[open]>summary{margin-bottom:10px;}
   input[type=checkbox]{accent-color:var(--accent);}
+  body:not(.published) .paper-only, body.published .custom-only {display:none}
+  #scope {width:100%}
+  .panel a {color:var(--accent)}
+  @media(max-width:1080px){.left,.right{flex:1 1 100%;min-width:0}}
 </style>
 </head>
 <body>
@@ -60,16 +64,33 @@
 
   <div class="right">
     <div class="panel">
+      <button id="scope" aria-pressed="false">Literature only</button>
+      <small class="note custom-only">All layers · P, ΔV and EV use custom formulas. Scores are not calibrated probabilities.</small>
+      <small class="note paper-only"><a href="https://arxiv.org/pdf/2010.10202#page=7" target="_blank" rel="noopener">SoccerMap §3.3</a> · Published input features, computed from this scene. No model predictions.</small>
+    </div>
+    <div class="panel">
       <h2>Surface</h2>
+      <div class="row">
+        <button id="m_ball">To ball</button>
+        <button id="m_goal">To goal</button>
+      </div>
+      <div class="custom-only">
       <div class="row">
         <button id="m_succ" class="on">P · success</button>
         <button id="m_adv">ΔV · gain</button>
-        <button id="m_ev">EV = P×ΔV</button>
+        <button id="m_ev">EV · score</button>
+      </div>
       </div>
       <div id="legwrap">
         <div class="legend" id="leg"></div>
-        <div class="lbl"><span>low</span><span id="legmid">mid</span><span>high</span></div>
+        <div class="lbl"><span id="low">low</span><span id="legmid">mid</span><span id="high">high</span></div>
       </div>
+      <div id="measure" hidden>
+        <small class="note">Hover or tap the pitch. Brighter means farther. Distances use the ball and the centre of the right goal.</small>
+        <div class="stat"><span>To ball</span><b id="d_ball">—</b></div>
+        <div class="stat"><span>To goal</span><b id="d_goal">—</b></div>
+      </div>
+      <div id="prediction">
       <div class="row" style="margin-top:10px">
         <label><input type="checkbox" id="offside" checked> Offside rule</label>
       </div>
@@ -77,7 +98,7 @@
         <small class="note" id="modenote"></small>
         <small class="note">The white ★ marks the best point of the current surface; the yellow arrow points to it from the passer. With the offside rule on, the dashed orange line is the offside line (second-last defender, never behind the ball or halfway line); targets beyond it are darkened, count as failed passes, and are never recommended.</small>
       </details>
-    </div>
+    </div></div>
 
     <div class="panel">
       <h2>Teams</h2>
@@ -105,7 +126,7 @@
       </details>
     </div>
 
-    <div class="panel">
+    <div class="custom-only"><div class="panel">
       <h2>Readout <span class="pill" id="cursorpos">—</span></h2>
       <div class="stat"><span>Best ★</span><b id="best_v">—</b></div>
       <div class="stat"><span>Pass success P</span><b id="v_succ">—</b></div>
@@ -118,7 +139,7 @@
       </details>
     </div>
 
-    <details class="panel">
+    </div><details class="panel custom-only">
       <summary>Model parameters</summary>
       <div class="row"><label>Risk weight λ</label><input type="range" id="lam" min="0" max="1.5" step="0.05" value="0.85"><span id="lamv" class="pill">0.85</span></div>
       <div class="row"><label>Interception sens.</label><input type="range" id="sig" min="0.8" max="4" step="0.1" value="1.6"><span id="sigv" class="pill">1.6</span></div>
@@ -212,7 +233,11 @@ function risk(t){
 function advantage(t){ return reward(t)-P.lam*risk(t); }        // ΔV
 function expval(t){ return passSuccess(t)*Math.max(0,advantage(t)); }
 
+const distanceMode=()=>MODE==='ball'||MODE==='goal';
+const distanceTo=(t,p)=>Math.hypot(t[0]-p[0],t[1]-p[1]);
+let cursor=null;
 function surfAt(t){
+  if(distanceMode()) return distanceTo(t,MODE==='ball'?ball:GOAL);
   if(MODE==='succ') return passSuccess(t);
   if(MODE==='adv')  return advantage(t);
   return expval(t);
@@ -241,13 +266,13 @@ function computeGrid(){
   bestVal=-1e9;bestPt=null;
   for(let j=0;j<GY;j++)for(let i=0;i<GX;i++){
     const x=(i+0.5)/GX*L, y=(j+0.5)/GY*W;
-    const off=isOffside([x,y],ox);
+    const off=!distanceMode() && isOffside([x,y],ox);
     const v=surfAt([x,y]);
     cells.push({x,y,v,off});
     // offside targets are illegal: excluded from scaling and from the recommendation
     if(!off){
       if(v<mn)mn=v; if(v>mx)mx=v;
-      if(v>bestVal){bestVal=v;bestPt=[x,y];}
+      if(!distanceMode() && v>bestVal){bestVal=v;bestPt=[x,y];}
     }
   }
   return {cells,mn,mx,ox};
@@ -283,7 +308,7 @@ function draw(){
   }
   drawLines();
   // offside line
-  if(OFFSIDE && ox<L-0.05){
+  if(!distanceMode() && OFFSIDE && ox<L-0.05){
     ctx.save();
     ctx.setLineDash([9,6]);ctx.strokeStyle='#ffb84d';ctx.lineWidth=2.5;
     ctx.beginPath();ctx.moveTo(sx(ox),sy(0));ctx.lineTo(sx(ox),sy(W));ctx.stroke();
@@ -308,7 +333,10 @@ function draw(){
   const bp=[sx(ball[0]),sy(ball[1])];
   ctx.beginPath();ctx.arc(bp[0],bp[1],7,0,7);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#000';ctx.lineWidth=1.5;ctx.stroke();
   ctx.beginPath();ctx.arc(bp[0],bp[1],13,0,7);ctx.strokeStyle='#ffe600';ctx.lineWidth=2.5;ctx.stroke();
+  document.getElementById('low').textContent=distanceMode()?mn.toFixed(1)+' m':'low';
+  document.getElementById('high').textContent=distanceMode()?mx.toFixed(1)+' m':'high';
   updateBest();
+  if(cursor) readout(cursor);
 }
 function dot(p,c,num,selected){
   const x=sx(p[0]),y=sy(p[1]);
@@ -333,6 +361,12 @@ function updateBest(){
   document.getElementById('best_v').textContent = bestPt? `${lbl} = ${bestVal.toFixed(3)}  @ (${bestPt[0].toFixed(0)}, ${bestPt[1].toFixed(0)})` : '—';
 }
 function readout(t){
+  cursor=t;
+  if(distanceMode()){
+    document.getElementById('d_ball').textContent=distanceTo(t,ball).toFixed(2)+' m';
+    document.getElementById('d_goal').textContent=distanceTo(t,GOAL).toFixed(2)+' m';
+    if(document.body.classList.contains('published')) return;
+  }
   const off=isOffside(t);
   document.getElementById('cursorpos').textContent=`(${t[0].toFixed(0)}, ${t[1].toFixed(0)}) m`+(off?' · OFFSIDE':'');
   const p=passSuccess(t),rw=reward(t),rk=risk(t),adv=advantage(t),ev=p*Math.max(0,adv);
@@ -374,7 +408,7 @@ function nearest(mx,my){
 }
 function pos(e){const r=cv.getBoundingClientRect();const cx=(e.touches?e.touches[0].clientX:e.clientX)-r.left;
   const cy=(e.touches?e.touches[0].clientY:e.clientY)-r.top;return [cx*CW/r.width, cy*CH/r.height];}
-function down(e){const[mx,my]=pos(e);drag=nearest(mx,my);downPt=[ix(mx),iy(my)];moved=false;if(drag)e.preventDefault();}
+function down(e){const[mx,my]=pos(e);drag=nearest(mx,my);downPt=[ix(mx),iy(my)];readout(downPt);moved=false;if(drag)e.preventDefault();}
 function move(e){
   const[mx,my]=pos(e);const t=[Math.max(0,Math.min(L,ix(mx))),Math.max(0,Math.min(W,iy(my)))];
   if(downPt&&Math.hypot(t[0]-downPt[0],t[1]-downPt[1])>0.8)moved=true;
@@ -414,12 +448,25 @@ const notes={succ:'Bright = easier to complete. Combines control probability at 
  ev:'Bright = both completable and clearly advantageous after completion. EV = P × max(0, ΔV) — the overall recommendation of genuinely worthwhile passes.'};
 function setMode(m){
   MODE=m;
-  for(const id of ['succ','adv','ev']) document.getElementById('m_'+id).classList.toggle('on',id===m);
+  document.getElementById('measure').hidden=!distanceMode();
+  document.getElementById('prediction').hidden=distanceMode();
+  for(const id of ['ball','goal','succ','adv','ev']) document.getElementById('m_'+id).classList.toggle('on',id===m);
   document.getElementById('leg').className='legend'+(m==='adv'?' rb':'');
   document.getElementById('legmid').textContent = m==='adv'?'0':'mid';
-  document.getElementById('modenote').textContent=notes[m];
+  document.getElementById('modenote').textContent=notes[m]||'';
   draw();
 }
+let previousMode='succ';
+document.getElementById('scope').onclick=function(){
+  const limited=document.body.classList.toggle('published');
+  this.setAttribute('aria-pressed',String(limited));
+  this.classList.toggle('on',limited);
+  this.textContent=limited?'Literature only · Show all':'Literature only';
+  if(limited) previousMode=MODE;
+  setMode(limited?(distanceMode()?MODE:'ball'):previousMode);
+};
+document.getElementById('m_ball').onclick=()=>setMode('ball');
+document.getElementById('m_goal').onclick=()=>setMode('goal');
 document.getElementById('m_succ').onclick=()=>setMode('succ');
 document.getElementById('m_adv').onclick=()=>setMode('adv');
 document.getElementById('m_ev').onclick=()=>setMode('ev');
